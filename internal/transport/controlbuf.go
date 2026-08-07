@@ -105,9 +105,11 @@ func (il *itemList) isEmpty() bool {
 
 // maxQueuedTransportResponseFrames is the most queued "transport response"
 // frames we will buffer before preventing new reads from occurring on the
-// transport.  These are control frames sent in response to client requests,
-// such as RST_STREAM due to bad headers or settings acks.
-const maxQueuedTransportResponseFrames = 50
+// transport. All control buffer items except outgoing HEADERS and DATA frames
+// count towards this limit. This prevents a misbehaving client from
+// overwhelming the server with rapid stream creation/reset cycles (HTTP/2
+// Rapid Reset, CWE-400).
+const maxQueuedTransportResponseFrames = 100
 
 type cbItem interface {
 	isTransportResponseFrame() bool
@@ -119,7 +121,7 @@ type registerStream struct {
 	wq       *writeQuota
 }
 
-func (*registerStream) isTransportResponseFrame() bool { return false }
+func (*registerStream) isTransportResponseFrame() bool { return true }
 
 // headerFrame is also used to register stream on the client-side.
 type headerFrame struct {
@@ -133,9 +135,7 @@ type headerFrame struct {
 	onOrphaned func(error)    // Valid on client-side
 }
 
-func (h *headerFrame) isTransportResponseFrame() bool {
-	return h.cleanup != nil && h.cleanup.rst // Results in a RST_STREAM
-}
+func (*headerFrame) isTransportResponseFrame() bool { return false }
 
 type cleanupStream struct {
 	streamID uint32
@@ -144,7 +144,7 @@ type cleanupStream struct {
 	onWrite  func()
 }
 
-func (c *cleanupStream) isTransportResponseFrame() bool { return c.rst } // Results in a RST_STREAM
+func (*cleanupStream) isTransportResponseFrame() bool { return true }
 
 type earlyAbortStream struct {
 	httpStatus     uint32
@@ -154,7 +154,7 @@ type earlyAbortStream struct {
 	rst            bool
 }
 
-func (*earlyAbortStream) isTransportResponseFrame() bool { return false }
+func (*earlyAbortStream) isTransportResponseFrame() bool { return true }
 
 type dataFrame struct {
 	streamID   uint32
